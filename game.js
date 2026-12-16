@@ -10,9 +10,10 @@ if (!window.__vcGuard || window.__vcGuard.ok !== true) throw new Error('blocked'
 const SAVE_KEY = 'blockland-save-v1';
 const ALL = [GRASS, DIRT, STONE, COBBLE, SAND, PLANKS, LOG, LEAVES, GLASS, BRICK, SNOW];
 const OPT_KEY = 'blockland-opts-v1';
-let opts = { rd: 6 };
+let opts = { rd: 6, sens: matchMedia('(pointer: fine)').matches ? 1 : 0.5 };
 try { Object.assign(opts, JSON.parse(localStorage.getItem(OPT_KEY) || '{}')); } catch (e) { /* ignore */ }
 if (![4, 6, 8].includes(opts.rd)) opts.rd = 6;
+if (!(opts.sens >= 0.1 && opts.sens <= 3)) opts.sens = 1;
 const RD = opts.rd;                 // render distance in chunks
 const W = 0.3, H = 1.8, EYE = 1.62; // player half-width, height, eye height
 const $ = (id) => document.getElementById(id);
@@ -267,8 +268,8 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
 document.addEventListener('mousemove', (e) => {
   if (!locked) return;
-  player.yaw -= e.movementX * 0.0022;
-  player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - e.movementY * 0.0022));
+  player.yaw -= e.movementX * 0.0022 * opts.sens;
+  player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - e.movementY * 0.0022 * opts.sens));
 });
 document.addEventListener('wheel', (e) => { if (locked) select(sel + (e.deltaY > 0 ? 1 : -1)); }, { passive: true });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -343,6 +344,17 @@ document.querySelectorAll('.rd').forEach((b) => {
     location.reload();
   });
 });
+{
+  const sl = $('sens'), val = $('sensval');
+  sl.value = opts.sens;
+  val.textContent = opts.sens.toFixed(1) + 'x';
+  sl.addEventListener('input', () => {
+    opts.sens = Number(sl.value);
+    val.textContent = opts.sens.toFixed(1) + 'x';
+    try { localStorage.setItem(OPT_KEY, JSON.stringify(opts)); } catch (e) { /* ignore */ }
+  });
+  sl.addEventListener('pointerdown', (e) => e.stopPropagation());
+}
 $('wipe').addEventListener('click', () => {
   try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ }
   location.reload();
@@ -479,8 +491,8 @@ if (touch) {
   });
   look.addEventListener('pointermove', (e) => {
     if (e.pointerId !== lookId) return;
-    player.yaw -= (e.clientX - lx) * 0.006;
-    player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - (e.clientY - ly) * 0.006));
+    player.yaw -= (e.clientX - lx) * 0.006 * opts.sens;
+    player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - (e.clientY - ly) * 0.006 * opts.sens));
     lx = e.clientX; ly = e.clientY;
   });
   const endLook = (e) => { if (e.pointerId === lookId) lookId = null; };
