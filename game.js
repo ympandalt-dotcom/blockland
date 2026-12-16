@@ -144,6 +144,7 @@ const slots = HOTBAR.map((id, i) => {
   const d = document.createElement('div');
   d.className = 'slot';
   d.title = BLOCKS[id].name;
+  d.addEventListener('pointerdown', (e) => { e.stopPropagation(); select(i); });
   d.appendChild(blockIcon(atlasSrc, id, 38));
   const n = document.createElement('span');
   n.textContent = i + 1;
@@ -159,6 +160,8 @@ select(sel);
 
 // ---------- input ----------
 const keys = {};
+const touch = !matchMedia('(pointer: fine)').matches;
+const joy = { x: 0, y: 0 };
 let locked = false, lastSpace = 0;
 
 addEventListener('keydown', (e) => {
@@ -264,8 +267,8 @@ function moveAxes(dx, dy, dz) {
 }
 
 function stepPhysics(dt) {
-  const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
-  const r = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+  const f = Math.max(-1, Math.min(1, (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) - joy.y));
+  const r = Math.max(-1, Math.min(1, (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + joy.x));
   const shift = keys.ShiftLeft || keys.ShiftRight;
   const speed = player.fly ? 11 : shift ? 6.2 : 4.4;
   const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
@@ -303,7 +306,80 @@ function updateTarget() {
 
 let last = performance.now(), fpsN = 0, fpsT = 0;
 function frame(now) {
-  requestAnimationFrame(frame);
+  
+// ---------- touch controls ----------
+if (touch) {
+  const ui = $('touch'), stick = $('stick'), knob = $('knob'), look = $('look');
+  const setPlaying = (v) => {
+    locked = v;
+    menu.style.display = v ? 'none' : 'flex';
+    ui.style.display = v ? 'block' : 'none';
+    if (!v) { joy.x = joy.y = 0; held = -1; save(); }
+  };
+  playBtn.addEventListener('click', () => setPlaying(true));
+  $('tmenu').addEventListener('pointerdown', (e) => { e.preventDefault(); setPlaying(false); });
+
+  let stickId = null, cx0 = 0, cy0 = 0;
+  const R = 50;
+  const moveStick = (e) => {
+    let dx = e.clientX - cx0, dy = e.clientY - cy0;
+    const l = Math.hypot(dx, dy);
+    if (l > R) { dx *= R / l; dy *= R / l; }
+    joy.x = dx / R; joy.y = dy / R;
+    knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+  };
+  stick.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    stickId = e.pointerId; stick.setPointerCapture(e.pointerId);
+    const b = stick.getBoundingClientRect();
+    cx0 = b.left + b.width / 2; cy0 = b.top + b.height / 2;
+    moveStick(e);
+  });
+  stick.addEventListener('pointermove', (e) => { if (e.pointerId === stickId) moveStick(e); });
+  const endStick = (e) => {
+    if (e.pointerId !== stickId) return;
+    stickId = null; joy.x = joy.y = 0; knob.style.transform = '';
+  };
+  stick.addEventListener('pointerup', endStick);
+  stick.addEventListener('pointercancel', endStick);
+
+  let lookId = null, lx = 0, ly = 0;
+  look.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    lookId = e.pointerId; look.setPointerCapture(e.pointerId); lx = e.clientX; ly = e.clientY;
+  });
+  look.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== lookId) return;
+    player.yaw -= (e.clientX - lx) * 0.006;
+    player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - (e.clientY - ly) * 0.006));
+    lx = e.clientX; ly = e.clientY;
+  });
+  const endLook = (e) => { if (e.pointerId === lookId) lookId = null; };
+  look.addEventListener('pointerup', endLook);
+  look.addEventListener('pointercancel', endLook);
+
+  const hold = (id, btn) => {
+    const el = $(id);
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); act(btn); held = btn; holdT = 0.28; });
+    const up = () => { if (held === btn) held = -1; };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
+  hold('tbreak', 0);
+  hold('tplace', 2);
+
+  const jump = $('tjump');
+  jump.addEventListener('pointerdown', (e) => { e.preventDefault(); jump.setPointerCapture(e.pointerId); keys.Space = true; });
+  const jup = () => { keys.Space = false; };
+  jump.addEventListener('pointerup', jup);
+  jump.addEventListener('pointercancel', jup);
+  $('tfly').addEventListener('pointerdown', (e) => { e.preventDefault(); player.fly = !player.fly; player.vy = 0; });
+  $('tdown').addEventListener('pointerdown', (e) => { e.preventDefault(); keys.ShiftLeft = true; });
+  $('tdown').addEventListener('pointerup', () => { keys.ShiftLeft = false; });
+  $('tdown').addEventListener('pointercancel', () => { keys.ShiftLeft = false; });
+}
+
+requestAnimationFrame(frame);
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
 
