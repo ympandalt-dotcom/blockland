@@ -2,14 +2,18 @@
 
 import * as THREE from 'three';
 import { World, CS, meshChunk, raycast, collides, surfaceY } from './world.js';
-import { AIR, GRASS, DIRT, STONE, SAND, LOG, PLANKS, GLASS, BRICK, COBBLE, BLOCKS } from './blocks.js';
+import { AIR, GRASS, DIRT, STONE, SAND, LOG, LEAVES, PLANKS, GLASS, BRICK, COBBLE, SNOW, BLOCKS } from './blocks.js';
 import { loadAtlas, blockIcon } from './textures.js';
 
 if (!window.__vcGuard || window.__vcGuard.ok !== true) throw new Error('blocked');
 
 const SAVE_KEY = 'blockland-save-v1';
-const HOTBAR = [GRASS, DIRT, STONE, COBBLE, SAND, PLANKS, LOG, GLASS, BRICK];
-const RD = 6;                       // render distance in chunks
+const ALL = [GRASS, DIRT, STONE, COBBLE, SAND, PLANKS, LOG, LEAVES, GLASS, BRICK, SNOW];
+const OPT_KEY = 'blockland-opts-v1';
+let opts = { rd: 6 };
+try { Object.assign(opts, JSON.parse(localStorage.getItem(OPT_KEY) || '{}')); } catch (e) { /* ignore */ }
+if (![4, 6, 8].includes(opts.rd)) opts.rd = 6;
+const RD = opts.rd;                 // render distance in chunks
 const W = 0.3, H = 1.8, EYE = 1.62; // player half-width, height, eye height
 const $ = (id) => document.getElementById(id);
 
@@ -18,6 +22,14 @@ try { saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) 
 
 const world = new World(saved && saved.seed != null ? saved.seed : Math.floor(Math.random() * 1e9));
 if (saved && saved.edits) world.importEdits(saved.edits);
+
+const DEFAULT_HOT = [GRASS, DIRT, STONE, COBBLE, SAND, PLANKS, LOG, GLASS, BRICK];
+const HOTBAR = (saved && Array.isArray(saved.hot) && saved.hot.length === 9 && saved.hot.every((id) => ALL.includes(id))) ? saved.hot.slice() : DEFAULT_HOT.slice();
+const mode = saved && saved.mode === 'survival' ? 'survival' : 'creative';
+const survival = mode === 'survival';
+let health = saved && Number.isFinite(saved.health) ? saved.health : 20;
+const inv = (saved && saved.inv && typeof saved.inv === 'object') ? saved.inv : {};
+if (survival) document.body.classList.add('survival');
 
 const atlasSrc = await loadAtlas();
 
@@ -140,23 +152,88 @@ for (let i = 0; i < 200 && collides(world, player.x, player.y, player.z, W, H); 
 
 // ---------- HUD ----------
 let sel = saved && Number.isInteger(saved.sel) ? ((saved.sel % 9) + 9) % 9 : 0;
-const slots = HOTBAR.map((id, i) => {
-  const d = document.createElement('div');
-  d.className = 'slot';
-  d.title = BLOCKS[id].name;
-  d.addEventListener('pointerdown', (e) => { e.stopPropagation(); select(i); });
-  d.appendChild(blockIcon(atlasSrc, id, 38));
-  const n = document.createElement('span');
-  n.textContent = i + 1;
-  d.appendChild(n);
-  $('hotbar').appendChild(d);
-  return d;
-});
+const slots = [];
+function refreshHotbar() {
+  const hb = $('hotbar');
+  hb.textContent = '';
+  slots.length = 0;
+  HOTBAR.forEach((id, i) => {
+    const d = document.createElement('div');
+    d.className = 'slot';
+    d.title = BLOCKS[id].name;
+    d.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); select(i); });
+    d.appendChild(blockIcon(atlasSrc, id, 38));
+    const n = document.createElement('span');
+    n.textContent = i + 1;
+    d.appendChild(n);
+    if (survival) {
+      const c = document.createElement('b');
+      c.className = 'cnt';
+      c.textContent = inv[id] || 0;
+      d.appendChild(c);
+    }
+    hb.appendChild(d);
+    slots.push(d);
+  });
+  slots.forEach((s, k) => s.classList.toggle('sel', k === sel));
+}
 function select(i) {
   sel = ((i % 9) + 9) % 9;
   slots.forEach((s, k) => s.classList.toggle('sel', k === sel));
 }
-select(sel);
+function updateCounts() {
+  if (!survival) return;
+  slots.forEach((s, k) => { const c = s.querySelector('.cnt'); if (c) c.textContent = inv[HOTBAR[k]] || 0; });
+  document.querySelectorAll('#baggrid b').forEach((c) => { c.textContent = inv[c.dataset.id] || 0; });
+}
+refreshHotbar();
+
+const heartsEl = $('hearts');
+function drawHearts() {
+  if (!survival) { heartsEl.style.display = 'none'; return; }
+  const full = Math.max(0, Math.ceil(health / 2));
+  heartsEl.style.display = 'block';
+  heartsEl.textContent = '\u2665'.repeat(full) + '\u2661'.repeat(10 - full);
+}
+drawHearts();
+
+let toastT = 0;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg; t.style.opacity = 1;
+  clearTimeout(toastT);
+  toastT = setTimeout(() => { t.style.opacity = 0; }, 2200);
+}
+function hurt(n) {
+  health -= n;
+  if (health <= 0) {
+    health = 20;
+    for (const k in inv) delete inv[k];
+    player.x = 0.5; player.z = 0.5; player.vx = player.vy = player.vz = 0;
+    player.y = surfaceY(world, 0, 0) + 1;
+    toast('You died. Back to spawn.');
+    updateCounts();
+  }
+  drawHearts();
+}
+
+// Bag (block picker)
+let bagOpen = false;
+{
+  const grid = $('baggrid');
+  ALL.forEach((id) => {
+    const b = document.createElement('button');
+    b.className = 'bi';
+    b.appendChild(blockIcon(atlasSrc, id, 40));
+    const n = document.createElement('span');
+    n.textContent = BLOCKS[id].name;
+    b.appendChild(n);
+    if (survival) { const c = document.createElement('b'); c.dataset.id = id; c.textContent = inv[id] || 0; b.appendChild(c); }
+    b.addEventListener('click', () => { HOTBAR[sel] = id; refreshHotbar(); updateCounts(); });
+    grid.appendChild(b);
+  });
+  if (survival) $('bagnote').textContent = 'Numbers are what you have collected. Tap a block to put it in the selected slot.';
+}
 
 // ---------- input ----------
 const keys = {};
@@ -171,12 +248,21 @@ addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (e.code === 'Space') {
     const t = performance.now();
-    if (t - lastSpace < 300) { player.fly = !player.fly; player.vy = 0; }
+    if (!survival && t - lastSpace < 300) { player.fly = !player.fly; player.vy = 0; }
     lastSpace = t;
   }
   if (/^Digit[1-9]$/.test(e.code)) select(Number(e.code.slice(5)) - 1);
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
+function setBag(v) {
+  bagOpen = v;
+  $('bag').style.display = v ? 'flex' : 'none';
+  if (v) { updateCounts(); if (!touch) document.exitPointerLock(); }
+  else if (!touch) { try { canvas.requestPointerLock(); } catch (e) { /* ignore */ } }
+}
+addEventListener('keydown', (e) => { if (e.code === 'KeyE' && !e.repeat && (locked || bagOpen)) setBag(!bagOpen); });
+$('bagclose').addEventListener('click', () => setBag(false));
+$('bagbtn').addEventListener('click', () => setBag(true));
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
 document.addEventListener('mousemove', (e) => {
@@ -191,12 +277,16 @@ let target = null, held = -1, holdT = 0;
 function act(button) {
   if (!target) return;
   if (button === 0) {
+    if (survival) { inv[target.id] = (inv[target.id] || 0) + 1; updateCounts(); }
     world.setBlock(target.x, target.y, target.z, AIR);
   } else if (button === 2) {
+    const pid = HOTBAR[sel];
+    if (survival && !(inv[pid] > 0)) { toast('None left. Break some ' + BLOCKS[pid].name + '.'); return; }
     const px = target.x + target.nx, py = target.y + target.ny, pz = target.z + target.nz;
     if (world.getBlock(px, py, pz) !== AIR) return;
-    world.setBlock(px, py, pz, HOTBAR[sel]);
-    if (collides(world, player.x, player.y, player.z, W, H)) world.setBlock(px, py, pz, AIR);
+    world.setBlock(px, py, pz, pid);
+    if (collides(world, player.x, player.y, player.z, W, H)) { world.setBlock(px, py, pz, AIR); return; }
+    if (survival) { inv[pid]--; updateCounts(); }
   } else if (button === 1) {
     const i = HOTBAR.indexOf(target.id);
     if (i >= 0) select(i);
@@ -214,23 +304,59 @@ document.addEventListener('mouseup', () => { held = -1; });
 const menu = $('menu'), playBtn = $('play');
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
-  menu.style.display = locked ? 'none' : 'flex';
+  menu.style.display = (locked || bagOpen) ? 'none' : 'flex';
   if (!locked) { for (const k in keys) keys[k] = false; held = -1; save(); }
 });
 playBtn.addEventListener('click', () => { try { canvas.requestPointerLock(); } catch (e) { /* ignore */ } });
-$('newworld').addEventListener('click', () => {
+const panels = { main: $('pmain'), new: $('pnew'), opt: $('popt') };
+function showPanel(n) {
+  for (const k in panels) panels[k].style.display = k === n ? (k === 'main' ? 'flex' : 'block') : 'none';
+}
+showPanel('main');
+$('tileNew').addEventListener('click', () => showPanel('new'));
+$('tileOpt').addEventListener('click', () => showPanel('opt'));
+document.querySelectorAll('.back').forEach((b) => b.addEventListener('click', () => showPanel('main')));
+let newMode = 'survival';
+const setNewMode = (m) => { newMode = m; $('mSurv').classList.toggle('on', m === 'survival'); $('mCre').classList.toggle('on', m === 'creative'); };
+$('mSurv').addEventListener('click', () => setNewMode('survival'));
+$('mCre').addEventListener('click', () => setNewMode('creative'));
+$('dice').addEventListener('click', () => { $('seed').value = String(Math.floor(Math.random() * 1e9)); });
+function seedFrom(s) {
+  s = String(s).trim();
+  if (!s) return Math.floor(Math.random() * 2147483647);
+  if (/^-?\d{1,10}$/.test(s)) return parseInt(s, 10) | 0;
+  let h = 0;
+  for (const ch of s) h = (Math.imul(31, h) + ch.charCodeAt(0)) | 0;
+  return h;
+}
+$('create').addEventListener('click', () => {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ v: 2, seed: seedFrom($('seed').value), mode: newMode, health: 20, inv: {}, edits: [] }));
+  } catch (e) { /* ignore */ }
+  location.reload();
+});
+document.querySelectorAll('.rd').forEach((b) => {
+  b.classList.toggle('on', Number(b.dataset.rd) === opts.rd);
+  b.addEventListener('click', () => {
+    opts.rd = Number(b.dataset.rd);
+    try { localStorage.setItem(OPT_KEY, JSON.stringify(opts)); } catch (e) { /* ignore */ }
+    location.reload();
+  });
+});
+$('wipe').addEventListener('click', () => {
   try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ }
   location.reload();
 });
 if (!matchMedia('(pointer: fine)').matches) $('desktop-note').style.display = 'block';
-$('status').textContent = 'World seed ' + world.seed;
+$('status').textContent = 'Seed ' + world.seed + ' · ' + mode;
+$('bagbtn').style.display = touch ? 'none' : 'block';
 playBtn.disabled = false;
 
 // ---------- saving ----------
 function save() {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
-      v: 1, seed: world.seed, edits: world.exportEdits(), sel,
+      v: 2, seed: world.seed, mode, health, inv, hot: HOTBAR, edits: world.exportEdits(), sel,
       player: { x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch },
     }));
   } catch (e) { /* storage full or blocked */ }
@@ -259,7 +385,10 @@ function moveAxes(dx, dy, dz) {
   if (dy) {
     player.y += dy;
     if (collides(world, player.x, player.y, player.z, W, H)) {
-      if (dy < 0) { player.y = Math.floor(player.y) + 1; player.onGround = true; }
+      if (dy < 0) {
+        if (survival && player.vy < -16) hurt(Math.floor((-player.vy - 16) / 3) + 2);
+        player.y = Math.floor(player.y) + 1; player.onGround = true;
+      }
       else player.y = Math.floor(player.y + H) - H - 1e-3;
       player.vy = 0;
     }
@@ -373,7 +502,8 @@ if (touch) {
   const jup = () => { keys.Space = false; };
   jump.addEventListener('pointerup', jup);
   jump.addEventListener('pointercancel', jup);
-  $('tfly').addEventListener('pointerdown', (e) => { e.preventDefault(); player.fly = !player.fly; player.vy = 0; });
+  $('tfly').addEventListener('pointerdown', (e) => { e.preventDefault(); if (!survival) { player.fly = !player.fly; player.vy = 0; } });
+  $('tbag').addEventListener('pointerdown', (e) => { e.preventDefault(); setBag(true); });
   $('tdown').addEventListener('pointerdown', (e) => { e.preventDefault(); keys.ShiftLeft = true; });
   $('tdown').addEventListener('pointerup', () => { keys.ShiftLeft = false; });
   $('tdown').addEventListener('pointercancel', () => { keys.ShiftLeft = false; });

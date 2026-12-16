@@ -32,3 +32,6 @@ Use art you made or have the rights to. Do not use textures taken from other gam
 - Anything a browser downloads can be saved by someone determined.
 
 If you really want the source hidden: keep the source in a **private** repo and publish only the built or minified output to a separate public Pages repo (Pages from a private repo needs a paid GitHub plan). The `LICENSE` file states all rights are reserved, which is your legal protection.
+
+## Modes and seeds
+New World lets you pick **Survival** (collect blocks, limited stock, fall damage, respawn) or **Creative** (unlimited blocks, flying), plus a seed. Numbers or any text work as seeds; the same seed gives the same terrain. The **Bag** (E key, or the Bag button on touch) lets you choose which blocks sit in your hotbar.
